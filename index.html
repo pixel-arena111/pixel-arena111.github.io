@@ -122,7 +122,7 @@ function sendChat(){
   if(!DB_URL){addMsg("local"+Date.now(),{n:"Sistem",t:"Sohbet için sunucu adresi gerekli."});return;}
   var n=cn.value.trim()||"Anonim";try{localStorage.setItem("pm_name",n);}catch(e){}
   lastSend=Date.now();cm.value="";
-  fetch(DB_URL+"/chat.json",{method:"POST",body:JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now()})}).catch(function(){addMsg("err"+Date.now(),{n:"Sistem",t:"Mesaj gönderilemedi."});});
+  fetch(DB_URL+"/chat.json",{method:"POST",body:JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now()})}).then(function(r){if(!r.ok)throw new Error(r.status);}).catch(function(e){addMsg("err"+Date.now(),{n:"Sistem",t:"Mesaj gönderilemedi ("+((e&&e.message)||"ağ")+"). Firebase Rules kontrol edilmeli."});});
 }
 cs.onclick=sendChat;cm.addEventListener("keydown",function(e){if(e.key==="Enter")sendChat();});
 function connectChat(){
