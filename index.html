@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Piksel Meydanı</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#eee;font-family:system-ui,-apple-system,sans-serif;touch-action:none;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#000c;display:flex;flex-direction:column;gap:8px}
+#pal{display:flex;gap:6px;overflow-x:auto}
+#pal button{flex:0 0 32px;height:32px;border:2px solid #555;border-radius:6px;padding:0}
+#pal button.sel{border-color:#fff;outline:2px solid #6c8cff}
+#go{padding:12px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:#6c8cff;color:#fff}
+#go:disabled{opacity:.45}
+#co{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;font-size:13px;font-weight:600;background:#000a;padding:4px 8px;border-radius:6px;font-variant-numeric:tabular-nums}
+#st{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:8px;font-size:12px;background:#000a;padding:4px 8px;border-radius:6px}
+#cb{position:fixed;right:8px;top:calc(48px + env(safe-area-inset-top,0px));width:44px;height:44px;border:0;border-radius:50%;background:#6c8cff;color:#fff;font-size:20px}
+#cb i{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:#e50000;font:700 11px/18px system-ui;font-style:normal;text-align:center;display:none}
+#cp{position:fixed;right:8px;top:calc(98px + env(safe-area-inset-top,0px));bottom:150px;width:min(340px,calc(100vw - 16px));background:#000d;border-radius:12px;display:none;flex-direction:column;overflow:hidden}
+#cp.open{display:flex}
+#cl{flex:1;overflow-y:auto;touch-action:pan-y;padding:8px;font-size:14px;word-break:break-word}
+#cl .m{margin-bottom:6px}#cl b{color:#9db2ff}
+#cf{display:flex;gap:6px;padding:6px;border-top:1px solid #444;flex-wrap:wrap}
+#cf input{min-width:0;padding:8px;border-radius:8px;border:1px solid #555;background:#222;color:#eee;font-size:16px}
+#cn{width:100%}#cm{flex:1}
+#cs{padding:8px 14px;border:0;border-radius:8px;background:#6c8cff;color:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="co">x: 0, y: 0</div>
+<div id="st">Bağlanıyor…</div>
+<button id="cb" aria-label="Sohbet">💬<i id="cu"></i></button>
+<div id="cp"><div id="cl"></div><div id="cf"><input id="cn" maxlength="20" placeholder="Adın"><input id="cm" maxlength="200" placeholder="Mesaj yaz…"><button id="cs">Gönder</button></div></div>
+<div id="bar"><div id="pal"></div><button id="go" disabled>Bir kareye dokun</button></div>
+<script>
+// Bedava herkese açık MQTT sunucusu kullanılır, hesap gerekmez. ROOM'u kendine göre değiştirebilirsin (rastgele uzun bir şey olsun).
+var ROOM="pm-meydan-7f3a9c1e", BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"], MC=null;
+var N=1000, COOLDOWN=5000;
+var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080"];
+var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+var off=document.createElement("canvas");off.width=off.height=N;var octx=off.getContext("2d");
+octx.fillStyle=COLORS[0];octx.fillRect(0,0,N,N);
+var pal=document.getElementById("pal"),go=document.getElementById("go"),st=document.getElementById("st");
+var color=5,sel=null,nextAt=0,sc=1,ox=0,oy=0,dpr=window.devicePixelRatio||1;
+function resize(){cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;draw();}
+function minSc(){return Math.max(innerWidth,innerHeight)/N;}
+function clamp(){if(sc<minSc())sc=minSc();ox=Math.min(0,Math.max(innerWidth-N*sc,ox));oy=Math.min(0,Math.max(innerHeight-N*sc,oy));}
+function fit(){sc=minSc();ox=(innerWidth-N*sc)/2;oy=(innerHeight-N*sc)/2;clamp();}
+function draw(){
+  clamp();
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle="#111";ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*ox,dpr*oy);ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(off,0,0);
+  var c=sel||{x:Math.floor((innerWidth/2-ox)/sc),y:Math.floor((innerHeight/2-oy)/sc)};
+  document.getElementById("co").textContent=(sel?"Seçili":"Merkez")+" x: "+(c.x+1)+", y: "+(c.y+1);
+  if(sel){var w=Math.max(1.5/sc,0.15);ctx.lineWidth=w;ctx.strokeStyle="#000";ctx.strokeRect(sel.x,sel.y,1,1);ctx.lineWidth=w/2;ctx.strokeStyle="#fff";ctx.strokeRect(sel.x,sel.y,1,1);}
+}
+function setPx(x,y,v){if(x<0||y<0||x>=N||y>=N||!(v>=0&&v<16))return;octx.fillStyle=COLORS[v|0];octx.fillRect(x,y,1,1);}
+COLORS.forEach(function(c,k){var b=document.createElement("button");b.style.background=c;if(k===color)b.className="sel";b.onclick=function(){color=k;[].forEach.call(pal.children,function(e,n){e.className=n===k?"sel":"";});};pal.appendChild(b);});
+// --- pan / zoom / tap ---
+var ptrs={},moved=0,lastD=0;
+function zoomAt(f,cx,cy){var ns=Math.min(60,Math.max(minSc(),sc*f));f=ns/sc;ox=cx-(cx-ox)*f;oy=cy-(cy-oy)*f;sc=ns;draw();}
+cv.addEventListener("pointerdown",function(e){cv.setPointerCapture(e.pointerId);ptrs[e.pointerId]={x:e.clientX,y:e.clientY};moved=0;lastD=0;});
+cv.addEventListener("pointermove",function(e){
+  var p=ptrs[e.pointerId];if(!p)return;var ids=Object.keys(ptrs);
+  if(ids.length===1){ox+=e.clientX-p.x;oy+=e.clientY-p.y;moved+=Math.abs(e.clientX-p.x)+Math.abs(e.clientY-p.y);p.x=e.clientX;p.y=e.clientY;draw();}
+  else if(ids.length===2){p.x=e.clientX;p.y=e.clientY;var a=ptrs[ids[0]],b=ptrs[ids[1]];var d=Math.hypot(a.x-b.x,a.y-b.y);if(lastD)zoomAt(d/lastD,(a.x+b.x)/2,(a.y+b.y)/2);lastD=d;moved+=99;}
+});
+function up(e){
+  var was=ptrs[e.pointerId];delete ptrs[e.pointerId];lastD=0;
+  if(was&&moved<8&&Object.keys(ptrs).length===0){var x=Math.floor((e.clientX-ox)/sc),y=Math.floor((e.clientY-oy)/sc);if(x>=0&&y>=0&&x<N&&y<N){sel={x:x,y:y};draw();refresh();}}
+}
+cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",function(e){delete ptrs[e.pointerId];lastD=0;});
+cv.addEventListener("wheel",function(e){e.preventDefault();zoomAt(e.deltaY<0?1.2:1/1.2,e.clientX,e.clientY);},{passive:false});
+// --- yerleştirme ---
+function refresh(){
+  var left=nextAt-Date.now();
+  if(left>0){go.disabled=true;go.textContent="Bekle… "+Math.ceil(left/1000)+" sn";return;}
+  go.disabled=!sel;go.textContent=sel?("Pikseli koy ("+(sel.x+1)+", "+(sel.y+1)+")"):"Bir kareye dokun";
+}
+setInterval(refresh,250);
+go.onclick=function(){
+  if(!sel||Date.now()<nextAt)return;
+  var x=sel.x,y=sel.y,v=color;setPx(x,y,v);nextAt=Date.now()+COOLDOWN;draw();refresh();
+  if(MC&&MC.connected)MC.publish(ROOM+"/p/"+y+"_"+x,String(v),{qos:1,retain:true});else st.textContent="Bağlı değil, kaydedilmedi";
+};
+// --- canlı bağlantı (Firebase SSE) ---
+var cb=document.getElementById("cb"),cp=document.getElementById("cp"),cl=document.getElementById("cl"),cn=document.getElementById("cn"),cm=document.getElementById("cm"),cs=document.getElementById("cs"),cu=document.getElementById("cu");
+var unread=0,chatReady=false,seen={},lastSend=0;
+try{cn.value=localStorage.getItem("pm_name")||"";}catch(e){}
+cb.onclick=function(){cp.classList.toggle("open");if(cp.classList.contains("open")){unread=0;cu.style.display="none";cl.scrollTop=cl.scrollHeight;}};
+function addMsg(k,m){
+  if(seen[k]||!m||typeof m.t!=="string")return;seen[k]=1;
+  var d=document.createElement("div");d.className="m";
+  var b=document.createElement("b");b.textContent=String(m.n||"Anonim").slice(0,20)+": ";
+  var t=document.createElement("span");t.textContent=m.t.slice(0,200);
+  d.appendChild(b);d.appendChild(t);
+  var open=cp.classList.contains("open"),atEnd=cl.scrollTop+cl.clientHeight>=cl.scrollHeight-30;
+  cl.appendChild(d);while(cl.children.length>100)cl.removeChild(cl.firstChild);
+  if(open&&atEnd)cl.scrollTop=cl.scrollHeight;
+  if(!open&&chatReady){unread++;cu.textContent=unread>9?"9+":unread;cu.style.display="block";}
+}
+function sendChat(){
+  var t=cm.value.trim();if(!t||Date.now()-lastSend<1500)return;
+  if(!(MC&&MC.connected)){addMsg("local"+Date.now(),{n:"Sistem",t:"Bağlı değilsin, mesaj gitmedi."});return;}
+  var n=cn.value.trim()||"Anonim";try{localStorage.setItem("pm_name",n);}catch(e){}
+  lastSend=Date.now();cm.value="";
+  MC.publish(ROOM+"/c",JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now(),r:Math.random().toString(36).slice(2,8)}),{qos:0});
+}
+cs.onclick=sendChat;cm.addEventListener("keydown",function(e){if(e.key==="Enter")sendChat();});
+var dirty=false;function later(){if(!dirty){dirty=true;requestAnimationFrame(function(){dirty=false;draw();});}}
+function onMsg(topic,payload){
+  var p=ROOM+"/p/";
+  if(topic.indexOf(p)===0){var m=/^(\d+)_(\d+)$/.exec(topic.slice(p.length));var v=parseInt(payload.toString(),10);if(m&&v>=0&&v<16){setPx(+m[2],+m[1],v);later();}}
+  else if(topic===ROOM+"/c"){try{var o=JSON.parse(payload.toString());addMsg((o.ts||0)+"_"+(o.r||""),o);}catch(e){}}
+}
+var bi=0;
+function conn(){
+  if(typeof mqtt==="undefined"){st.textContent="MQTT yüklenemedi, tek başına mod";return;}
+  if(bi>=BROKERS.length){st.textContent="Sunucuya bağlanılamadı, tek başına mod";return;}
+  var ok=false,c=mqtt.connect(BROKERS[bi++],{clientId:"pm_"+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:2000,connectTimeout:6000,keepalive:30});
+  var to=setTimeout(function(){if(!ok){try{c.end(true);}catch(e){}conn();}},8000);
+  c.on("connect",function(){
+    if(!ok){ok=true;clearTimeout(to);MC=c;st.textContent="Canlı";chatReady=false;c.subscribe([ROOM+"/p/#",ROOM+"/c"],{qos:0});setTimeout(function(){chatReady=true;},1500);c.on("message",onMsg);}
+    else st.textContent="Canlı";
+  });
+  c.on("close",function(){if(ok)st.textContent="Bağlantı koptu, yeniden deniyor…";});
+}
+conn();
+addEventListener("resize",resize);fit();resize();
+</script>
+</body>
+</html>
