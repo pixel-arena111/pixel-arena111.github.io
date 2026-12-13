@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <title>Piksel Meydanı</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#eee;font-family:system-ui,-apple-system,sans-serif;touch-action:none;overscroll-behavior:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
@@ -36,10 +35,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crossh
 <div id="cp"><div id="cl"></div><div id="cf"><input id="cn" maxlength="20" placeholder="Adın"><input id="cm" maxlength="200" placeholder="Mesaj yaz…"><button id="cs">Gönder</button></div></div>
 <div id="bar"><div id="pal"></div><button id="go" disabled>Bir kareye dokun</button></div>
 <script>
-// Bedava herkese açık MQTT sunucusu kullanılır, hesap gerekmez. ROOM'u kendine göre değiştirebilirsin (rastgele uzun bir şey olsun).
-var ROOM="pm-meydan-7f3a9c1e", BROKERS=["wss://broker.emqx.io:8084/mqtt"], MC=null;
-var MY={},seenK={};try{MY=JSON.parse(localStorage.getItem("pm_my")||"{}")||{};}catch(e){}
-function saveMY(){try{localStorage.setItem("pm_my",JSON.stringify(MY));}catch(e){}}
+// ====== AYAR: Firebase Realtime Database adresini buraya yaz (sonunda / olmasın) ======
+var DB_URL = "https://pixel-b3062-default-rtdb.europe-west1.firebasedatabase.app";   // örn: "https://piksel-meydani-default-rtdb.firebaseio.com"
+// =======================================================================================
 var N=1000, COOLDOWN=5000;
 var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080"];
 var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
@@ -86,10 +84,24 @@ function refresh(){
 setInterval(refresh,250);
 go.onclick=function(){
   if(!sel||Date.now()<nextAt)return;
-  var x=sel.x,y=sel.y,v=color;setPx(x,y,v);MY[y+"_"+x]=v;saveMY();nextAt=Date.now()+COOLDOWN;draw();refresh();
-  if(MC&&MC.connected)MC.publish(ROOM+"/p/"+y+"_"+x,String(v),{qos:1,retain:true});else st.textContent="Bağlı değil, kaydedilmedi";
+  var x=sel.x,y=sel.y,v=color;setPx(x,y,v);nextAt=Date.now()+COOLDOWN;draw();refresh();
+  if(!DB_URL)return;
+  fetch(DB_URL+"/p/"+y+"_"+x+".json",{method:"PUT",body:String(v)}).catch(function(){st.textContent="Kaydedilemedi";});
 };
 // --- canlı bağlantı (Firebase SSE) ---
+function applyKey(k,v){var m=/^(\d+)_(\d+)$/.exec(k);if(m&&typeof v==="number")setPx(+m[2],+m[1],v);}
+function connect(){
+  var es=new EventSource(DB_URL+"/p.json");
+  es.addEventListener("put",function(e){
+    var d=JSON.parse(e.data);
+    if(d.path==="/"){octx.fillStyle=COLORS[0];octx.fillRect(0,0,N,N);if(d.data)Object.keys(d.data).forEach(function(k){applyKey(k,d.data[k]);});}
+    else applyKey(d.path.slice(1),d.data);
+    draw();
+  });
+  es.addEventListener("patch",function(e){var d=JSON.parse(e.data);if(d.data)Object.keys(d.data).forEach(function(k){applyKey(k,d.data[k]);});draw();});
+  es.onopen=function(){st.textContent="Canlı";};
+  es.onerror=function(){st.textContent="Bağlantı koptu, yeniden deniyor…";};
+}
 var cb=document.getElementById("cb"),cp=document.getElementById("cp"),cl=document.getElementById("cl"),cn=document.getElementById("cn"),cm=document.getElementById("cm"),cs=document.getElementById("cs"),cu=document.getElementById("cu");
 var unread=0,chatReady=false,seen={},lastSend=0;
 try{cn.value=localStorage.getItem("pm_name")||"";}catch(e){}
@@ -107,39 +119,21 @@ function addMsg(k,m){
 }
 function sendChat(){
   var t=cm.value.trim();if(!t||Date.now()-lastSend<1500)return;
-  if(!(MC&&MC.connected)){addMsg("local"+Date.now(),{n:"Sistem",t:"Bağlı değilsin, mesaj gitmedi."});return;}
+  if(!DB_URL){addMsg("local"+Date.now(),{n:"Sistem",t:"Sohbet için sunucu adresi gerekli."});return;}
   var n=cn.value.trim()||"Anonim";try{localStorage.setItem("pm_name",n);}catch(e){}
   lastSend=Date.now();cm.value="";
-  MC.publish(ROOM+"/c",JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now(),r:Math.random().toString(36).slice(2,8)}),{qos:0});
+  fetch(DB_URL+"/chat.json",{method:"POST",body:JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now()})}).catch(function(){addMsg("err"+Date.now(),{n:"Sistem",t:"Mesaj gönderilemedi."});});
 }
 cs.onclick=sendChat;cm.addEventListener("keydown",function(e){if(e.key==="Enter")sendChat();});
-var dirty=false;function later(){if(!dirty){dirty=true;requestAnimationFrame(function(){dirty=false;draw();});}}
-function onMsg(topic,payload){
-  var p=ROOM+"/p/";
-  if(topic.indexOf(p)===0){var m=/^(\d+)_(\d+)$/.exec(topic.slice(p.length));var v=parseInt(payload.toString(),10);if(m&&v>=0&&v<16){seenK[m[0]]=1;setPx(+m[2],+m[1],v);later();}}
-  else if(topic===ROOM+"/c"){try{var o=JSON.parse(payload.toString());addMsg((o.ts||0)+"_"+(o.r||""),o);}catch(e){}}
-}
-function repair(){
-  if(!(MC&&MC.connected))return;var n=0;
-  Object.keys(MY).forEach(function(k){
-    if(seenK[k])return;var m=/^(\d+)_(\d+)$/.exec(k);if(!m)return;
-    MC.publish(ROOM+"/p/"+k,String(MY[k]),{qos:1,retain:true});setPx(+m[2],+m[1],MY[k]);seenK[k]=1;n++;
+function connectChat(){
+  var es=new EventSource(DB_URL+"/chat.json?orderBy="+encodeURIComponent('"$key"')+"&limitToLast=50");
+  es.addEventListener("put",function(e){
+    var d=JSON.parse(e.data);
+    if(d.path==="/"){if(d.data)Object.keys(d.data).sort().forEach(function(k){addMsg(k,d.data[k]);});chatReady=true;cl.scrollTop=cl.scrollHeight;}
+    else if(d.data)addMsg(d.path.slice(1),d.data);
   });
-  if(n){later();st.textContent="Canlı · "+n+" piksel geri yüklendi";}
 }
-var bi=0;
-function conn(){
-  if(typeof mqtt==="undefined"){st.textContent="MQTT yüklenemedi, tek başına mod";return;}
-  if(bi>=BROKERS.length){st.textContent="Sunucuya bağlanılamadı, tek başına mod";return;}
-  var ok=false,c=mqtt.connect(BROKERS[bi++],{clientId:"pm_"+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:2000,connectTimeout:6000,keepalive:30});
-  var to=setTimeout(function(){if(!ok){try{c.end(true);}catch(e){}conn();}},8000);
-  c.on("connect",function(){
-    if(!ok){ok=true;clearTimeout(to);MC=c;st.textContent="Canlı";chatReady=false;c.subscribe([ROOM+"/p/#",ROOM+"/c"],{qos:0});setTimeout(function(){chatReady=true;},1500);setTimeout(repair,3500);c.on("message",onMsg);}
-    else st.textContent="Canlı";
-  });
-  c.on("close",function(){if(ok)st.textContent="Bağlantı koptu, yeniden deniyor…";});
-}
-conn();
+if(DB_URL){connect();connectChat();}else st.textContent="DB_URL boş: tek başına mod";
 addEventListener("resize",resize);fit();resize();
 </script>
 </body>
