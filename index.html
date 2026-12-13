@@ -37,7 +37,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crossh
 <div id="bar"><div id="pal"></div><button id="go" disabled>Bir kareye dokun</button></div>
 <script>
 // Bedava herkese açık MQTT sunucusu kullanılır, hesap gerekmez. ROOM'u kendine göre değiştirebilirsin (rastgele uzun bir şey olsun).
-var ROOM="pm-meydan-7f3a9c1e", BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"], MC=null;
+var ROOM="pm-meydan-7f3a9c1e", BROKERS=["wss://broker.emqx.io:8084/mqtt"], MC=null;
+var MY={},seenK={};try{MY=JSON.parse(localStorage.getItem("pm_my")||"{}")||{};}catch(e){}
+function saveMY(){try{localStorage.setItem("pm_my",JSON.stringify(MY));}catch(e){}}
 var N=1000, COOLDOWN=5000;
 var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080"];
 var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
@@ -84,7 +86,7 @@ function refresh(){
 setInterval(refresh,250);
 go.onclick=function(){
   if(!sel||Date.now()<nextAt)return;
-  var x=sel.x,y=sel.y,v=color;setPx(x,y,v);nextAt=Date.now()+COOLDOWN;draw();refresh();
+  var x=sel.x,y=sel.y,v=color;setPx(x,y,v);MY[y+"_"+x]=v;saveMY();nextAt=Date.now()+COOLDOWN;draw();refresh();
   if(MC&&MC.connected)MC.publish(ROOM+"/p/"+y+"_"+x,String(v),{qos:1,retain:true});else st.textContent="Bağlı değil, kaydedilmedi";
 };
 // --- canlı bağlantı (Firebase SSE) ---
@@ -114,8 +116,16 @@ cs.onclick=sendChat;cm.addEventListener("keydown",function(e){if(e.key==="Enter"
 var dirty=false;function later(){if(!dirty){dirty=true;requestAnimationFrame(function(){dirty=false;draw();});}}
 function onMsg(topic,payload){
   var p=ROOM+"/p/";
-  if(topic.indexOf(p)===0){var m=/^(\d+)_(\d+)$/.exec(topic.slice(p.length));var v=parseInt(payload.toString(),10);if(m&&v>=0&&v<16){setPx(+m[2],+m[1],v);later();}}
+  if(topic.indexOf(p)===0){var m=/^(\d+)_(\d+)$/.exec(topic.slice(p.length));var v=parseInt(payload.toString(),10);if(m&&v>=0&&v<16){seenK[m[0]]=1;setPx(+m[2],+m[1],v);later();}}
   else if(topic===ROOM+"/c"){try{var o=JSON.parse(payload.toString());addMsg((o.ts||0)+"_"+(o.r||""),o);}catch(e){}}
+}
+function repair(){
+  if(!(MC&&MC.connected))return;var n=0;
+  Object.keys(MY).forEach(function(k){
+    if(seenK[k])return;var m=/^(\d+)_(\d+)$/.exec(k);if(!m)return;
+    MC.publish(ROOM+"/p/"+k,String(MY[k]),{qos:1,retain:true});setPx(+m[2],+m[1],MY[k]);seenK[k]=1;n++;
+  });
+  if(n){later();st.textContent="Canlı · "+n+" piksel geri yüklendi";}
 }
 var bi=0;
 function conn(){
@@ -124,7 +134,7 @@ function conn(){
   var ok=false,c=mqtt.connect(BROKERS[bi++],{clientId:"pm_"+Math.random().toString(16).slice(2,10),clean:true,reconnectPeriod:2000,connectTimeout:6000,keepalive:30});
   var to=setTimeout(function(){if(!ok){try{c.end(true);}catch(e){}conn();}},8000);
   c.on("connect",function(){
-    if(!ok){ok=true;clearTimeout(to);MC=c;st.textContent="Canlı";chatReady=false;c.subscribe([ROOM+"/p/#",ROOM+"/c"],{qos:0});setTimeout(function(){chatReady=true;},1500);c.on("message",onMsg);}
+    if(!ok){ok=true;clearTimeout(to);MC=c;st.textContent="Canlı";chatReady=false;c.subscribe([ROOM+"/p/#",ROOM+"/c"],{qos:0});setTimeout(function(){chatReady=true;},1500);setTimeout(repair,3500);c.on("message",onMsg);}
     else st.textContent="Canlı";
   });
   c.on("close",function(){if(ok)st.textContent="Bağlantı koptu, yeniden deniyor…";});
