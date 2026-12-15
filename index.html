@@ -20,6 +20,9 @@ canvas{position:fixed;top:0;left:0;inset:0;width:100%;height:100%;display:block;
 #pal::-webkit-scrollbar{display:none}
 @media (pointer:coarse){#pal button{flex-basis:38px;height:38px}}
 #pal button{flex:0 0 32px;height:32px;border:2px solid #555;border-radius:6px;padding:0}
+#pal.all{flex-wrap:wrap;max-height:34vh;overflow-y:auto;overflow-x:hidden;touch-action:pan-y}
+#pal #pt{position:sticky;left:0;z-index:1;flex:0 0 auto;width:auto;min-width:32px;padding:0 8px;background:#6c8cff;color:#fff;border-color:#6c8cff;font-weight:700}
+#pal.all #pt{position:static}
 #pal button.sel{border-color:#fff;outline:2px solid #6c8cff}
 #go{padding:12px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:#6c8cff;color:#fff}
 #go:disabled{opacity:.45}
@@ -64,7 +67,7 @@ canvas{position:fixed;top:0;left:0;inset:0;width:100%;height:100%;display:block;
 var DB_URL = "https://pixel-b3062-default-rtdb.europe-west1.firebasedatabase.app";   // örn: "https://piksel-meydani-default-rtdb.firebaseio.com"
 // =======================================================================================
 var N=1000, COOLDOWN=3000;
-var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080"];
+var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080","#ffd6e7","#ff6e9c","#ff3b6b","#b00020","#7a0019","#3d0010","#ffd1a8","#ff8a3d","#ff5a00","#c25000","#7a3300","#d9b38c","#fff3a3","#ffe14d","#c9b800","#8a7d00","#d6f5a0","#b5e61d","#5ec45e","#1e8f3e","#0b5d2a","#7fffd4","#2fe0b0","#00a389","#a8f0ff","#4dd2ff","#1fa0e0","#0b5fa5","#073a73","#8fa8ff","#5a5aff","#3a1fa8","#d6b8ff","#a96cff","#6a2bd1","#ff9bf0","#e040c8","#a0208c","#f2e6d0","#c8c8c8","#5a5a5a","#000000","#f5c9a0","#d79a6b","#8d5a3b","#5a3a24","#fbd0b0","#ffb3a7"];
 var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
 var off=document.createElement("canvas");off.width=off.height=N;var octx=off.getContext("2d");
 octx.fillStyle=COLORS[0];octx.fillRect(0,0,N,N);
@@ -84,8 +87,9 @@ function draw(){
   document.getElementById("co").textContent=(sel?"Seçili":"Merkez")+" x: "+(c.x+1)+", y: "+(c.y+1);
   if(sel){var w=Math.max(1.5/sc,0.15);ctx.lineWidth=w;ctx.strokeStyle="#000";ctx.strokeRect(sel.x,sel.y,1,1);ctx.lineWidth=w/2;ctx.strokeStyle="#fff";ctx.strokeRect(sel.x,sel.y,1,1);}
 }
-function setPx(x,y,v){if(x<0||y<0||x>=N||y>=N||!(v>=0&&v<16))return;octx.fillStyle=COLORS[v|0];octx.fillRect(x,y,1,1);}
-COLORS.forEach(function(c,k){var b=document.createElement("button");b.style.background=c;if(k===color)b.className="sel";b.onclick=function(){color=k;[].forEach.call(pal.children,function(e,n){e.className=n===k?"sel":"";});};pal.appendChild(b);});
+function setPx(x,y,v){if(x<0||y<0||x>=N||y>=N||!(v>=0&&v<COLORS.length))return;octx.fillStyle=COLORS[v|0];octx.fillRect(x,y,1,1);}
+COLORS.forEach(function(c,k){var b=document.createElement("button");b.style.background=c;if(k===color)b.className="sel";b.dataset.k=k;b.onclick=function(){color=k;[].forEach.call(pal.children,function(e){if(e.id!=="pt")e.className=+e.dataset.k===k?"sel":"";});if(pal.classList.contains("all")){pal.classList.remove("all");tg.textContent="▦";}};pal.appendChild(b);});
+var tg=document.createElement("button");tg.id="pt";tg.textContent="▦";tg.setAttribute("aria-label","Tüm renkler");tg.onclick=function(){var o=pal.classList.toggle("all");tg.textContent=o?"✕":"▦";pal.scrollLeft=0;};pal.insertBefore(tg,pal.firstChild);
 // --- pan / zoom / tap ---
 var ptrs={},moved=0,lastD=0;
 function zoomAt(f,cx,cy){var ns=Math.min(60,Math.max(minSc(),sc*f));f=ns/sc;ox=cx-(cx-ox)*f;oy=cy-(cy-oy)*f;sc=ns;draw();}
@@ -163,7 +167,7 @@ function connectChat(){
 }
 if(DB_URL){connect();connectChat();}else st.textContent="DB_URL boş: tek başına mod";
 // --- çevrimiçi sayacı ---
-var me=Math.random().toString(36).slice(2,10),onl={},onEl=document.getElementById("on");
+var onlErr="",me=Math.random().toString(36).slice(2,10),onl={},onEl=document.getElementById("on");
 function showOn(){
   var ref=0,c=0;
   Object.keys(onl).forEach(function(k){if(typeof onl[k]==="number"&&onl[k]>ref)ref=onl[k];});
@@ -172,9 +176,9 @@ function showOn(){
     if(ref-t<45000)c++;
     else if(ref-t>120000){delete onl[k];fetch(DB_URL+"/online/"+k+".json",{method:"DELETE"}).catch(function(){});}
   });
-  onEl.style.display="block";onEl.textContent="\uD83D\uDC65 "+Math.max(c,1)+" çevrimiçi";
+  onEl.style.display="block";onEl.textContent="\uD83D\uDC65 "+Math.max(c,1)+" çevrimiçi"+(onlErr?" ⚠ "+onlErr:"");
 }
-function beat(){fetch(DB_URL+"/online/"+me+".json",{method:"PUT",body:'{".sv":"timestamp"}'}).catch(function(){});}
+function beat(){fetch(DB_URL+"/online/"+me+".json",{method:"PUT",body:'{".sv":"timestamp"}'}).then(function(r){if(!r.ok){onlErr="yazma izni yok ("+r.status+")";showOn();}else if(onlErr.indexOf("yazma")===0){onlErr="";showOn();}}).catch(function(){});}
 function connectOnline(){
   var es=new EventSource(DB_URL+"/online.json");
   es.addEventListener("put",function(e){
@@ -184,6 +188,7 @@ function connectOnline(){
     showOn();
   });
   es.addEventListener("patch",function(e){var d=JSON.parse(e.data);if(d.data)Object.keys(d.data).forEach(function(k){onl[k]=d.data[k];});showOn();});
+  es.addEventListener("cancel",function(){onlErr="okuma izni yok";showOn();});
 }
 if(DB_URL){connectOnline();beat();setInterval(beat,15000);setInterval(showOn,10000);addEventListener("pagehide",function(){try{fetch(DB_URL+"/online/"+me+".json",{method:"DELETE",keepalive:true});}catch(e){}});}
 // --- PNG indir ---
