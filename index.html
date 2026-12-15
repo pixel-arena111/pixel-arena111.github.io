@@ -50,6 +50,17 @@ canvas{position:fixed;top:0;left:0;inset:0;width:100%;height:100%;display:block;
 #sv{position:fixed;inset:0;z-index:9;background:#000e;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;text-align:center}
 #sv img{max-width:92%;max-height:70%;background:#fff;image-rendering:pixelated;-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default}
 #sv button{padding:10px 24px;border:0;border-radius:10px;background:#6c8cff;color:#fff;font-weight:600}
+#ab{position:fixed;left:calc(8px + env(safe-area-inset-left,0px));top:calc(124px + env(safe-area-inset-top,0px));width:44px;height:44px;border:0;border-radius:50%;background:#e50000;color:#fff;font-size:20px;padding:0;display:none;touch-action:manipulation}
+#ap{position:fixed;inset:0;z-index:10;background:#000f;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:calc(12px + env(safe-area-inset-top,0px)) 14px 24px;font-size:14px}
+#ap h3{margin:14px 0 6px;font-size:15px}
+#ap input{box-sizing:border-box;width:100%;padding:9px;margin:4px 0;border-radius:8px;border:1px solid #555;background:#222;color:#eee;font-size:16px}
+#ap button{padding:8px 14px;border:0;border-radius:8px;background:#6c8cff;color:#fff;font-weight:600;touch-action:manipulation}
+#ap button.rd{background:#e50000}
+#ap .hd{display:flex;justify-content:space-between;align-items:center}
+#ap .row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #333;word-break:break-all}
+#ap small{color:#999}
+.bb{display:none;margin-left:6px;border:0;background:#e50000;color:#fff;border-radius:4px;font-size:11px;padding:1px 6px;touch-action:manipulation}
+body.adm .bb{display:inline}
 </style>
 </head>
 <body>
@@ -61,12 +72,33 @@ canvas{position:fixed;top:0;left:0;inset:0;width:100%;height:100%;display:block;
 <button id="cb" aria-label="Sohbet">💬<i id="cu"></i></button>
 <div id="cp"><div id="cl"></div><div id="cf"><input id="cn" maxlength="20" placeholder="Adın"><input id="cm" maxlength="200" placeholder="Mesaj yaz…"><button id="cs">Gönder</button></div></div>
 <div id="sv"><img id="svi" alt="Piksel Meydanı"><div>Kaydetmek için resme basılı tut (PC: sağ tık → Resmi kaydet)</div><button id="svx">Kapat</button></div>
+<button id="ab" aria-label="Admin paneli">🛡️</button>
+<div id="ap">
+<div class="hd"><b style="font-size:17px">🛡️ Admin Paneli</b><button id="apx2">Kapat</button></div>
+<div id="al"><h3>Giriş</h3><input id="apw" type="password" placeholder="Admin şifresi" autocomplete="off"><button id="apb">Giriş yap</button> <small id="ape"></small></div>
+<div id="am" style="display:none">
+<h3>Seçili pikseli koyan kişi</h3>
+<div id="api"><small>Haritada bir kareye dokun, sonra panele dön.</small></div>
+<button id="apq">Sorgula</button> <button id="apk" class="rd" style="display:none">Bu kişiyi banla</button>
+<h3>ID ile banla</h3>
+<input id="abi" placeholder="Kullanıcı ID">
+<input id="abr" placeholder="Sebep (isteğe bağlı)">
+<button id="abg" class="rd">Sonsuz banla</button>
+<h3>Banlılar <small id="abn"></small></h3>
+<div id="abl"></div>
+<small>İpucu: Sohbet mesajlarının yanındaki 🚫 Banla butonuyla da banlayabilirsin.</small>
+</div>
+</div>
 <div id="bar"><div id="pal"></div><button id="go" disabled>Bir kareye dokun</button></div>
 <script>
 // ====== AYAR: Firebase Realtime Database adresini buraya yaz (sonunda / olmasın) ======
 var DB_URL = "https://pixel-b3062-default-rtdb.europe-west1.firebasedatabase.app";   // örn: "https://piksel-meydani-default-rtdb.firebaseio.com"
 // =======================================================================================
+var ADMIN_HASH = "4a568c597e49386829ccc601808ffd45026897848fd898df57dfc0008d5b2b04";   // admin şifresinin SHA-256 özeti (şifreyi değiştirmek için README/cevaba bak)
 var N=1000, COOLDOWN=3000;
+var uid="";try{uid=localStorage.getItem("pm_uid")||"";}catch(e){}
+if(!/^[a-z0-9]{10,40}$/.test(uid)){var ra=new Uint8Array(8);(window.crypto||{getRandomValues:function(a){for(var i=0;i<a.length;i++)a[i]=Math.random()*256;}}).getRandomValues(ra);uid="";for(var i=0;i<ra.length;i++)uid+=ra[i].toString(36).padStart?("0"+ra[i].toString(36)).slice(-2):ra[i].toString(36);uid=uid+Date.now().toString(36);try{localStorage.setItem("pm_uid",uid);}catch(e){}}
+var bans={},isAdmin=false,banned=false;
 var COLORS=["#ffffff","#e4e4e4","#888888","#222222","#ffa7d1","#e50000","#e59500","#a06a42","#e5d900","#94e044","#02be01","#00d3dd","#0083c7","#0000ea","#cf6ee4","#820080","#ffd6e7","#ff6e9c","#ff3b6b","#b00020","#7a0019","#3d0010","#ffd1a8","#ff8a3d","#ff5a00","#c25000","#7a3300","#d9b38c","#fff3a3","#ffe14d","#c9b800","#8a7d00","#d6f5a0","#b5e61d","#5ec45e","#1e8f3e","#0b5d2a","#7fffd4","#2fe0b0","#00a389","#a8f0ff","#4dd2ff","#1fa0e0","#0b5fa5","#073a73","#8fa8ff","#5a5aff","#3a1fa8","#d6b8ff","#a96cff","#6a2bd1","#ff9bf0","#e040c8","#a0208c","#f2e6d0","#c8c8c8","#5a5a5a","#000000","#f5c9a0","#d79a6b","#8d5a3b","#5a3a24","#fbd0b0","#ffb3a7"];
 var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
 var off=document.createElement("canvas");off.width=off.height=N;var octx=off.getContext("2d");
@@ -109,16 +141,18 @@ cv.addEventListener("lostpointercapture",function(e){delete ptrs[e.pointerId];la
 ["gesturestart","gesturechange","contextmenu"].forEach(function(n){cv.addEventListener(n,function(e){e.preventDefault();});});
 // --- yerleştirme ---
 function refresh(){
+  if(banned){go.disabled=true;go.textContent="⛔ Banlandın";return;}
   var left=nextAt-Date.now();
   if(left>0){go.disabled=true;go.textContent="Bekle… "+Math.ceil(left/1000)+" sn";return;}
   go.disabled=!sel;go.textContent=sel?("Pikseli koy ("+(sel.x+1)+", "+(sel.y+1)+")"):"Bir kareye dokun";
 }
 setInterval(refresh,250);
 go.onclick=function(){
-  if(!sel||Date.now()<nextAt)return;
+  if(banned||!sel||Date.now()<nextAt)return;
   var x=sel.x,y=sel.y,v=color;setPx(x,y,v);nextAt=Date.now()+COOLDOWN;draw();refresh();
   if(!DB_URL)return;
   fetch(DB_URL+"/p/"+y+"_"+x+".json",{method:"PUT",body:String(v)}).catch(function(){st.textContent="Kaydedilemedi";});
+  fetch(DB_URL+"/w/"+y+"_"+x+".json",{method:"PUT",body:JSON.stringify(uid)}).catch(function(){});
 };
 // --- canlı bağlantı (Firebase SSE) ---
 function applyKey(k,v){var m=/^(\d+)_(\d+)$/.exec(k);if(m&&typeof v==="number")setPx(+m[2],+m[1],v);}
@@ -144,6 +178,7 @@ function addMsg(k,m){
   var b=document.createElement("b");b.textContent=String(m.n||"Anonim").slice(0,20)+": ";
   var t=document.createElement("span");t.textContent=m.t.slice(0,200);
   d.appendChild(b);d.appendChild(t);
+  if(typeof m.u==="string"&&m.u&&m.u!==uid){var bb=document.createElement("button");bb.className="bb";bb.textContent="🚫 Banla";bb.onclick=function(){banUser(m.u,"sohbet: "+String(m.n||"Anonim").slice(0,20)+" - "+m.t.slice(0,40));};d.appendChild(bb);}
   var open=cp.classList.contains("open"),atEnd=cl.scrollTop+cl.clientHeight>=cl.scrollHeight-30;
   cl.appendChild(d);while(cl.children.length>100)cl.removeChild(cl.firstChild);
   if(open&&atEnd)cl.scrollTop=cl.scrollHeight;
@@ -151,10 +186,12 @@ function addMsg(k,m){
 }
 function sendChat(){
   var t=cm.value.trim();if(!t||Date.now()-lastSend<1500)return;
+  if(t.toLowerCase()==="admin"){cm.value="";ab.style.display="block";ap.style.display="block";if(isAdmin)lookupPx();else apw.focus();return;}
+  if(banned){addMsg("ban"+Date.now(),{n:"Sistem",t:"Banlandığın için mesaj gönderemezsin."});return;}
   if(!DB_URL){addMsg("local"+Date.now(),{n:"Sistem",t:"Sohbet için sunucu adresi gerekli."});return;}
   var n=cn.value.trim()||"Anonim";try{localStorage.setItem("pm_name",n);}catch(e){}
   lastSend=Date.now();cm.value="";
-  fetch(DB_URL+"/chat.json",{method:"POST",body:JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now()})}).then(function(r){if(!r.ok)throw new Error(r.status);}).catch(function(e){addMsg("err"+Date.now(),{n:"Sistem",t:"Mesaj gönderilemedi ("+((e&&e.message)||"ağ")+"). Firebase Rules kontrol edilmeli."});});
+  fetch(DB_URL+"/chat.json",{method:"POST",body:JSON.stringify({n:n.slice(0,20),t:t.slice(0,200),ts:Date.now(),u:uid})}).then(function(r){if(!r.ok)throw new Error(r.status);}).catch(function(e){addMsg("err"+Date.now(),{n:"Sistem",t:"Mesaj gönderilemedi ("+((e&&e.message)||"ağ")+"). Firebase Rules kontrol edilmeli."});});
 }
 cs.onclick=sendChat;cm.addEventListener("keydown",function(e){if(e.key==="Enter")sendChat();});
 function connectChat(){
@@ -191,6 +228,67 @@ function connectOnline(){
   es.addEventListener("cancel",function(){onlErr="okuma izni yok";showOn();});
 }
 if(DB_URL){connectOnline();beat();setInterval(beat,15000);setInterval(showOn,10000);addEventListener("pagehide",function(){try{fetch(DB_URL+"/online/"+me+".json",{method:"DELETE",keepalive:true});}catch(e){}});}
+// --- ban sistemi + admin paneli ---
+function checkBan(){var was=banned;banned=!isAdmin&&!!bans[uid];if(banned&&!was)st.textContent="⛔ Banlandın";refresh();}
+function loadBans(){if(!DB_URL)return;fetch(DB_URL+"/bans.json").then(function(r){return r.json();}).then(function(d){bans=(d&&typeof d==="object")?d:{};checkBan();renderBans();}).catch(function(){});}
+function connectBans(){var es=new EventSource(DB_URL+"/bans.json");es.addEventListener("put",loadBans);es.addEventListener("patch",loadBans);}
+if(DB_URL)connectBans();
+var ab=document.getElementById("ab"),ap=document.getElementById("ap"),alg=document.getElementById("al"),am=document.getElementById("am"),ape=document.getElementById("ape"),apw=document.getElementById("apw"),api=document.getElementById("api"),apk=document.getElementById("apk"),abl=document.getElementById("abl"),abn=document.getElementById("abn");
+var foundUid="";
+function sha(s){if(!(window.crypto&&crypto.subtle))return Promise.reject();return crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return ("0"+x.toString(16)).slice(-2);}).join("");});}
+window.adminHash=function(pw){return sha(pw).then(function(h){console.log(h);return h;});};
+function setAdmin(){isAdmin=true;document.body.classList.add("adm");alg.style.display="none";am.style.display="block";checkBan();renderBans();lookupPx();}
+function showAdminBtn(){ab.style.display=(location.hash==="#admin"||isAdmin)?"block":"none";}
+showAdminBtn();addEventListener("hashchange",showAdminBtn);
+ab.onclick=function(){ap.style.display="block";if(isAdmin)lookupPx();else apw.focus();};
+document.getElementById("apx2").onclick=function(){ap.style.display="none";};
+document.getElementById("apb").onclick=function(){
+  sha(apw.value).then(function(h){
+    if(h===ADMIN_HASH){try{localStorage.setItem("pm_ah",h);}catch(e){}apw.value="";ape.textContent="";setAdmin();}
+    else ape.textContent="Yanlış şifre";
+  }).catch(function(){ape.textContent="Bu tarayıcıda şifre doğrulanamıyor (https gerekli)";});
+};
+apw.addEventListener("keydown",function(e){if(e.key==="Enter")document.getElementById("apb").click();});
+try{if(localStorage.getItem("pm_ah")===ADMIN_HASH)setAdmin();}catch(e){}
+showAdminBtn();
+function lookupPx(){
+  foundUid="";apk.style.display="none";
+  if(!sel){api.innerHTML="<small>Haritada bir kareye dokun, sonra tekrar Sorgula.</small>";return;}
+  var x=sel.x,y=sel.y;api.textContent="Sorgulanıyor…";
+  fetch(DB_URL+"/w/"+y+"_"+x+".json").then(function(r){return r.json();}).then(function(v){
+    if(typeof v==="string"&&v){foundUid=v;api.textContent="("+(x+1)+", "+(y+1)+") pikselini koyan ID: "+v+(bans[v]?" (ZATEN BANLI)":"");apk.style.display=(bans[v]||v===uid)?"none":"inline-block";}
+    else api.textContent="("+(x+1)+", "+(y+1)+") için kayıt yok (eski veya boş piksel).";
+  }).catch(function(){api.textContent="Sorgulanamadı (Firebase Rules /w yazma-okuma izni gerekli).";});
+}
+document.getElementById("apq").onclick=lookupPx;
+apk.onclick=function(){if(foundUid)banUser(foundUid,"piksel: "+(sel?(sel.x+1)+","+(sel.y+1):""),lookupPx);};
+document.getElementById("abg").onclick=function(){
+  var i=document.getElementById("abi").value.trim(),r=document.getElementById("abr").value.trim();
+  if(!/^[a-z0-9]{6,40}$/.test(i)){alert("Geçersiz ID");return;}
+  banUser(i,r||"manuel",function(){document.getElementById("abi").value="";document.getElementById("abr").value="";});
+};
+function banUser(id,reason,done){
+  if(!isAdmin||!DB_URL)return;
+  if(id===uid){alert("Kendini banlayamazsın.");return;}
+  if(!confirm("Bu kişi SONSUZA kadar banlansın mı?\n"+id))return;
+  fetch(DB_URL+"/bans/"+id+".json",{method:"PUT",body:JSON.stringify({r:String(reason||"").slice(0,100),ts:{".sv":"timestamp"}})}).then(function(r){
+    if(!r.ok)throw new Error(r.status);loadBans();if(done)done();
+  }).catch(function(e){alert("Banlanamadı ("+((e&&e.message)||"ağ")+"). Firebase Rules'a /bans yazma izni ekle.");});
+}
+function unban(id){
+  if(!isAdmin||!confirm("Ban kaldırılsın mı?\n"+id))return;
+  fetch(DB_URL+"/bans/"+id+".json",{method:"DELETE"}).then(loadBans).catch(function(){});
+}
+function renderBans(){
+  var ks=Object.keys(bans);abn.textContent="("+ks.length+")";abl.textContent="";
+  if(!ks.length){abl.innerHTML="<small>Kimse banlı değil.</small>";return;}
+  ks.forEach(function(k){
+    var d=document.createElement("div");d.className="row";
+    var s=document.createElement("span");s.textContent=k+((bans[k]&&bans[k].r)?" — "+bans[k].r:"");
+    var b=document.createElement("button");b.textContent="Kaldır";b.onclick=function(){unban(k);};
+    d.appendChild(s);d.appendChild(b);abl.appendChild(d);
+  });
+}
 // --- PNG indir ---
 var ua=navigator.userAgent;
 var isIOS=/iP(hone|ad|od)/.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
