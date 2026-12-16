@@ -59,7 +59,8 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   // Firebase Realtime Database (mevcut proje)
   var DB_URL = "https://piksel-duvar-default-rtdb.europe-west1.firebasedatabase.app";
 
-  var W = 5000, H = 5000, COOLDOWN = 3000;
+  var W = 1000, H = 1000, COOLDOWN = 3000;
+  var PAN = 1.7; // sürükleme hızı çarpanı
   var PAL = [
     "#FFFFFF","#E4E4E4","#888888","#222222","#FFA7D1","#E50000","#E59500","#A06A42",
     "#E5D900","#94E044","#02BE01","#00D3DD","#0083C7","#0000EA","#CF6EE4","#820080",
@@ -73,6 +74,8 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   var OUT = 30;
 
   var board = new Uint8Array(W * H);
+  var placedSet = new Set();
+  var minS = 0.3, fvx = 0, fvy = 0, velX = 0, velY = 0, lastX = 0, lastY = 0, lastT = 0;
 
   var cv = document.getElementById("c");
   var ctx = cv.getContext("2d");
@@ -108,9 +111,10 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   function resize() {
     CW = cv.width = innerWidth;
     CH = cv.height = innerHeight;
+    minS = Math.min(CW / W, CH / H) * 0.9;
     if (!viewInit) {
       viewInit = true;
-      scale = 0.15;
+      scale = Math.max(minS, 1);
       ox = W / 2 - CW / 2 / scale;
       oy = H / 2 - CH / 2 / scale;
     }
@@ -118,7 +122,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   }
   addEventListener("resize", resize);
 
-  function clampS(s) { return Math.min(40, Math.max(0.05, s)); }
+  function clampS(s) { return Math.min(40, Math.max(minS, s)); }
   function zoomAt(f, cx, cy) {
     var ns = clampS(scale * f);
     var bx = ox + cx / scale, by = oy + cy / scale;
@@ -129,6 +133,8 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   }
 
   function render() {
+    ox = Math.max(-CW / 2 / scale, Math.min(W - CW / 2 / scale, ox));
+    oy = Math.max(-CH / 2 / scale, Math.min(H - CH / 2 / scale, oy));
     var img = ctx.createImageData(CW, CH);
     var d = img.data;
     for (var sy = 0; sy < CH; sy++) {
@@ -139,6 +145,23 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
         var r = RGB[c] || RGB[OUT], i = (sy * CW + sx) * 4;
         d[i] = r[0]; d[i + 1] = r[1]; d[i + 2] = r[2]; d[i + 3] = 255;
       }
+    }
+    if (scale < 1) {
+      // uzaktan bakınca konan pikseller kaybolmasın: en az 2x2 nokta çiz
+      placedSet.forEach(function (idx) {
+        var c = board[idx];
+        var r = RGB[c] || RGB[OUT];
+        var px = Math.floor(((idx % W) - ox) * scale);
+        var py = Math.floor((((idx / W) | 0) - oy) * scale);
+        for (var yy = 0; yy < 2; yy++) {
+          for (var xx = 0; xx < 2; xx++) {
+            var sx2 = px + xx, sy2 = py + yy;
+            if (sx2 < 0 || sy2 < 0 || sx2 >= CW || sy2 >= CH) continue;
+            var k = (sy2 * CW + sx2) * 4;
+            d[k] = r[0]; d[k + 1] = r[1]; d[k + 2] = r[2]; d[k + 3] = 255;
+          }
+        }
+      });
     }
     ctx.putImageData(img, 0, 0);
     if (selected) {
@@ -152,6 +175,12 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   }
 
   function frame() {
+    if (fvx || fvy) {
+      ox += fvx * 16; oy += fvy * 16;
+      fvx *= 0.94; fvy *= 0.94;
+      if (Math.abs(fvx) < 0.0005 && Math.abs(fvy) < 0.0005) { fvx = 0; fvy = 0; }
+      dirty = true;
+    }
     try { if (dirty) { dirty = false; render(); } } catch (err) { console.error(err); }
     requestAnimationFrame(frame);
   }
@@ -162,7 +191,17 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
 
   function tap(x, y) {
     var bx = Math.floor(ox + x / scale), by = Math.floor(oy + y / scale);
-    if (bx < 0 || by < 0 || bx >= W || by >= H) return;
+    if (bx < 0 || by < 0 || bx >= W || by >= H) {
+      statusEl.textContent = "Tahtanın dışı";
+      setTimeout(function () { statusEl.textContent = "Canlı"; }, 1200);
+      return;
+    }
+    if (scale < 6) {
+      // uzaktan dokununca o noktaya yakınlaş, sonra tam kareyi seç
+      scale = 8;
+      ox = bx + 0.5 - CW / 2 / scale;
+      oy = by + 0.5 - (CH - 120) / 2 / scale;
+    }
     selected = { x: bx, y: by };
     dirty = true;
     updateBar();
@@ -172,6 +211,8 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
     if (e.pointerType === "mouse" && e.button !== 0) return;
     try { cv.setPointerCapture(e.pointerId); } catch (_) {}
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    fvx = 0; fvy = 0; velX = 0; velY = 0;
+    lastX = e.clientX; lastY = e.clientY; lastT = performance.now();
     if (pts.size === 1) {
       moved = 0;
       g = { t: "pan", ox: ox, oy: oy, sx: e.clientX, sy: e.clientY };
@@ -192,8 +233,12 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
     if (g.t === "pan" && pts.size === 1) {
       var dx = e.clientX - g.sx, dy = e.clientY - g.sy;
       moved = Math.max(moved, Math.hypot(dx, dy));
-      ox = g.ox - dx / scale;
-      oy = g.oy - dy / scale;
+      ox = g.ox - dx * PAN / scale;
+      oy = g.oy - dy * PAN / scale;
+      var now = performance.now(), dt = Math.max(1, now - lastT);
+      velX = 0.7 * velX + 0.3 * (-(e.clientX - lastX) * PAN / scale / dt);
+      velY = 0.7 * velY + 0.3 * (-(e.clientY - lastY) * PAN / scale / dt);
+      lastX = e.clientX; lastY = e.clientY; lastT = now;
       dirty = true;
     } else if (g.t === "pinch" && pts.size >= 2) {
       var v = Array.from(pts.values());
@@ -210,7 +255,8 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
 
   function endPointer(e) {
     var solo = g && g.t === "pan" && pts.size === 1 && pts.has(e.pointerId);
-    if (solo && moved < 6) tap(e.clientX, e.clientY);
+    if (solo && moved < 10) tap(e.clientX, e.clientY);
+    else if (solo && performance.now() - lastT < 80) { fvx = velX; fvy = velY; }
     pts.delete(e.pointerId);
     if (pts.size === 0) {
       g = null;
@@ -229,8 +275,13 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   cv.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
   // ---------- Piksel koyma ----------
+  // Diğer sekmelerde başlayan bekleme de sayılır
+  function cdLeft() {
+    cooldownEnd = Math.max(cooldownEnd, Number(localStorage.getItem("pb_cd")) || 0);
+    return cooldownEnd - Date.now();
+  }
   function updateBar() {
-    var left = cooldownEnd - Date.now();
+    var left = cdLeft();
     if (left > 0) {
       placeBtn.disabled = true;
       placeBtn.textContent = "Bekle… " + (left / 1000).toFixed(1) + " sn";
@@ -245,9 +296,11 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   setInterval(updateBar, 100);
 
   placeBtn.onclick = function () {
-    if (!selected || Date.now() < cooldownEnd) return;
+    if (!selected || cdLeft() > 0) return;
     var x = selected.x, y = selected.y, c = sel;
+    var old = board[y * W + x];
     board[y * W + x] = c;
+    placedSet.add(y * W + x);
     dirty = true;
     cooldownEnd = Date.now() + COOLDOWN;
     localStorage.setItem("pb_cd", String(cooldownEnd));
@@ -259,8 +312,11 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
     }).then(function (r) {
       if (!r.ok) throw new Error(r.status);
       statusEl.textContent = "Canlı";
-    }).catch(function () {
-      statusEl.textContent = "Kaydedilemedi (Firebase kuralları?)";
+    }).catch(function (err) {
+      statusEl.textContent = "Kaydedilemedi (" + (err && err.message ? err.message : "ağ hatası") + ")";
+      // Kaydedilemeyen pikseli geri al; bekleme süresi sıfırlanmaz
+      if (board[y * W + x] === c) { board[y * W + x] = old; dirty = true; }
+      updateBar();
     });
   };
 
@@ -272,6 +328,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
     if (val === null) val = 0;
     if (typeof val !== "number" || val < 0 || val >= PAL.length) return;
     board[y * W + x] = val;
+    placedSet.add(y * W + x);
   }
 
   function loadPixels() {
