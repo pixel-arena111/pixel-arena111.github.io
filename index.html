@@ -35,10 +35,11 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="online" style="position:fixed;top:46px;left:10px;font-size:12px;background:rgba(255,255,255,.95);border:1px solid #ddd;padding:5px 10px;border-radius:8px;z-index:5;pointer-events:none">👥 …</div>
 <div id="status">Bağlanıyor…</div>
 <button id="btn-chat" title="Sohbet">💬<span id="badge"></span></button>
 <div id="chat" class="noname">
-  <div id="chat-head"><span>Sohbet</span><button id="chat-close" type="button">✕</button></div>
+  <div id="chat-head"><span>Sohbet</span><button id="chat-clear" type="button" style="margin-left:auto;border:none;background:none;color:#e50000;font-size:13px;cursor:pointer">Sıfırla</button><button id="chat-close" type="button">✕</button></div>
   <div id="chat-log"></div>
   <div id="name-row">
     <input id="name-in" maxlength="16" placeholder="Adın">
@@ -364,6 +365,10 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
   function addMsg(key, data, isSys) {
     if (seenMsg[key]) return;
     seenMsg[key] = 1;
+    if (key.charAt(0) === "-") {
+      if (key <= clearedKey) return;
+      if (key > lastKey) lastKey = key;
+    }
     var d = document.createElement("div");
     d.className = "m" + (isSys ? " sys" : "");
     if (isSys) {
@@ -388,6 +393,46 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222;font-family:sys
     }
   }
   var chatReady = false;
+
+  // ---------- Sohbeti sadece bu cihazda sıfırla ----------
+  var lastKey = "";
+  var clearedKey = localStorage.getItem("pb_clear") || "";
+  document.getElementById("chat-clear").onclick = function () {
+    if (lastKey) clearedKey = lastKey;
+    localStorage.setItem("pb_clear", clearedKey);
+    logEl.textContent = "";
+    unread = 0;
+    badge.style.display = "none";
+  };
+
+  // ---------- Çevrimiçi sayısı ----------
+  var onlineEl = document.getElementById("online");
+  var myId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  var meUrl = DB_URL + "/presence/" + myId + ".json";
+  function ok(r) {
+    if (!r.ok) throw new Error(r.status);
+    return r.json();
+  }
+  function beat() {
+    fetch(meUrl, { method: "PUT", body: JSON.stringify({ ".sv": "timestamp" }) }).then(ok).then(function (now) {
+      return fetch(DB_URL + "/presence.json").then(ok).then(function (all) {
+        var n = 0;
+        Object.keys(all || {}).forEach(function (k) {
+          if (now - all[k] < 90000) n++;
+          else fetch(DB_URL + "/presence/" + k + ".json", { method: "DELETE" }).catch(function () {});
+        });
+        onlineEl.textContent = "👥 " + n + " kişi";
+      });
+    }).catch(function (err) {
+      onlineEl.textContent = "👥 ? (" + err.message + ")";
+    });
+  }
+  beat();
+  setInterval(beat, 20000);
+  addEventListener("pagehide", function () {
+    fetch(meUrl, { method: "DELETE", keepalive: true });
+  });
+  addEventListener("pageshow", function (e) { if (e.persisted) beat(); });
 
   document.getElementById("btn-chat").onclick = function () {
     var open = chatEl.classList.toggle("open");
